@@ -86,6 +86,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         .filter(name => servers[name] && servers[name].url)
         .map(name => serverLinks(name, servers[name].url, notes)));
       const found = [].concat(...lists);
+      if (!found.length) notes.push(path + ' -> ' + body.slice(0, 160));
       return found.length ? found : debugEntry(notes);
     } catch (e) {
       notes.push(base + ': ' + e.message);

@@ -1,0 +1,14 @@
+{
+  "name": "My Nuvio Plugins",
+  "version": "1.0.0",
+  "scrapers": [
+    {
+      "id": "flixer",
+      "name": "Flixer",
+      "version": "1.0.0",
+      "filename": "flixer.js",
+      "supportedTypes": ["movie", "tv"],
+      "enabled": true
+    }
+  ]
+}

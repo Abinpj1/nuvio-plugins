@@ -1,0 +1,84 @@
+// Flixer for Nuvio, converted from FlixerProvider.kt
+const BASES = ['https://vidrock.net', 'https://vidrock.ru'];
+const KEY_HEX = '7f3e9c2a8b5d1f4e6a9c3b7d2e5f8a1c4b6d9e2f5a8c1b4d7e9f2a5c8b1d4e7f';
+const UA = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
+
+function toBytes(b64url) {
+  let text = b64url.replace(/-/g, '+').replace(/_/g, '/');
+  while (text.length % 4) text += '=';
+  const raw = atob(text);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes;
+}
+
+async function decrypt(value) {
+  const keyBytes = new Uint8Array(KEY_HEX.match(/../g).map(h => parseInt(h, 16)));
+  const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['decrypt']);
+  const data = toBytes(value);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.slice(0, 12) }, key, data.slice(12));
+  return new TextDecoder().decode(plain);
+}
+
+const isFile = url => /\.(mp4|mkv|webm)$/i.test(url.split('?')[0]);
+
+// Same order as the Kotlin source: blank name first (what the servers want).
+const HEADER_SETS = [
+  { 'User-Agent': ' ' },
+  { 'User-Agent': UA },
+  { 'User-Agent': UA, Referer: BASES[0] + '/', Origin: BASES[0] }
+];
+
+function link(server, url, height, headers) {
+  return {
+    name: 'Flixer',
+    title: height ? server + ' ' + height + 'p' : server,
+    url: url,
+    quality: height ? height + 'p' : 'Auto',
+    headers: headers || HEADER_SETS[0]
+  };
+}
+
+async function serverLinks(server, encrypted) {
+  try {
+    const url = await decrypt(encrypted);
+    if (!url) return [];
+    if (isFile(url)) return [link(server, url)];
+    for (const headers of HEADER_SETS) {
+      const response = await fetch(url, { headers: headers });
+      if (!response.ok) continue;
+      const text = (await response.text()).trim();
+      if (text.startsWith('[')) {
+        return JSON.parse(text).filter(x => x.url).map(x => link(server, x.url, x.resolution, headers));
+      }
+      if (text.startsWith('#EXTM3U')) return [link(server, url, 0, headers)];
+    }
+    return [];
+  } catch (e) {
+    console.error(server + ': ' + e.message);
+    return [];
+  }
+}
+
+async function getStreams(tmdbId, mediaType, season, episode) {
+  const path = mediaType === 'movie'
+    ? 'movie/' + tmdbId
+    : 'tv/' + tmdbId + '/' + (season || 1) + '/' + (episode || 1);
+  for (const base of BASES) {
+    try {
+      const response = await fetch(base + '/api/' + path, {
+        headers: { 'User-Agent': UA, Referer: base + '/', Origin: base }
+      });
+      const servers = JSON.parse(await response.text());
+      const lists = await Promise.all(Object.keys(servers)
+        .filter(name => servers[name] && servers[name].url)
+        .map(name => serverLinks(name, servers[name].url)));
+      return [].concat(...lists);
+    } catch (e) {
+      console.error(base + ': ' + e.message);
+    }
+  }
+  return [];
+}
+
+module.exports = { getStreams };

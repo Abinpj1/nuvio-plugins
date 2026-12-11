@@ -39,14 +39,15 @@ function link(server, url, height, headers) {
   };
 }
 
-async function serverLinks(server, encrypted) {
+// Notes about what went wrong, shown as a DEBUG entry when nothing is found.
+async function serverLinks(server, encrypted, notes) {
   try {
     const url = await decrypt(encrypted);
-    if (!url) return [];
+    if (!url) { notes.push(server + ': empty'); return []; }
     if (isFile(url)) return [link(server, url)];
     for (const headers of HEADER_SETS) {
       const response = await fetch(url, { headers: headers });
-      if (!response.ok) continue;
+      if (!response.ok) { notes.push(server + ': ' + response.status); continue; }
       const text = (await response.text()).trim();
       if (text.startsWith('[')) {
         return JSON.parse(text).filter(x => x.url).map(x => link(server, x.url, x.resolution, headers));
@@ -55,30 +56,42 @@ async function serverLinks(server, encrypted) {
     }
     return [];
   } catch (e) {
-    console.error(server + ': ' + e.message);
+    notes.push(server + ': ' + e.message);
     return [];
   }
 }
 
+function debugEntry(notes) {
+  const text = 'DEBUG ' + (notes.join(' | ') || 'no servers listed');
+  return [{ name: text, title: text, url: 'https://example.com/debug.m3u8', quality: 'Auto' }];
+}
+
 async function getStreams(tmdbId, mediaType, season, episode) {
+  const notes = [];
   const path = mediaType === 'movie'
     ? 'movie/' + tmdbId
     : 'tv/' + tmdbId + '/' + (season || 1) + '/' + (episode || 1);
   for (const base of BASES) {
     try {
       const response = await fetch(base + '/api/' + path, {
-        headers: { 'User-Agent': UA, Referer: base + '/', Origin: base }
+        headers: { 'User-Agent': UA, Referer: base + '/', Origin: base, Accept: 'application/json, text/plain, */*' }
       });
-      const servers = JSON.parse(await response.text());
+      const body = (await response.text()).trim();
+      if (!body.startsWith('{')) {
+        notes.push(base + ' ' + response.status + ' ' + body.slice(0, 40));
+        continue;
+      }
+      const servers = JSON.parse(body);
       const lists = await Promise.all(Object.keys(servers)
         .filter(name => servers[name] && servers[name].url)
-        .map(name => serverLinks(name, servers[name].url)));
-      return [].concat(...lists);
+        .map(name => serverLinks(name, servers[name].url, notes)));
+      const found = [].concat(...lists);
+      return found.length ? found : debugEntry(notes);
     } catch (e) {
-      console.error(base + ': ' + e.message);
+      notes.push(base + ': ' + e.message);
     }
   }
-  return [];
+  return debugEntry(notes);
 }
 
 module.exports = { getStreams };

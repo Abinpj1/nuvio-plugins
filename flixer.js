@@ -66,11 +66,31 @@ function debugEntry(notes) {
   return [{ name: text, title: text, url: 'https://example.com/debug.m3u8', quality: 'Auto' }];
 }
 
+// The site needs the TMDB number, but Nuvio can pass an IMDb id (tt...).
+const TMDB_KEY = '8476a7ab80ad76f0936744df0430e67c'; // same key as your Vidora source
+
+async function toTmdbId(id, isMovie) {
+  if (!String(id).startsWith('tt')) return id;
+  const response = await fetch('https://api.themoviedb.org/3/find/' + id +
+    '?external_source=imdb_id&api_key=' + TMDB_KEY);
+  const data = JSON.parse(await response.text());
+  const match = (isMovie ? data.movie_results : data.tv_results) || [];
+  if (!match.length) throw new Error('no TMDB match for ' + id);
+  return match[0].id;
+}
+
 async function getStreams(tmdbId, mediaType, season, episode) {
   const notes = [];
-  const path = mediaType === 'movie'
-    ? 'movie/' + tmdbId
-    : 'tv/' + tmdbId + '/' + (season || 1) + '/' + (episode || 1);
+  const isMovie = mediaType === 'movie';
+  let id;
+  try {
+    id = await toTmdbId(tmdbId, isMovie);
+  } catch (e) {
+    return debugEntry(['ID lookup: ' + e.message]);
+  }
+  const path = isMovie
+    ? 'movie/' + id
+    : 'tv/' + id + '/' + (season || 1) + '/' + (episode || 1);
   for (const base of BASES) {
     try {
       const response = await fetch(base + '/api/' + path, {

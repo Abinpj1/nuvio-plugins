@@ -29,30 +29,49 @@ const HEADER_SETS = [
   { 'User-Agent': UA, Referer: BASES[0] + '/', Origin: BASES[0] }
 ];
 
-function link(server, url, height, headers) {
+// Nuvio shows "name", so put server, language and quality there.
+function link(server, url, height, headers, audio) {
+  const quality = height ? height + 'p' : 'Unknown quality';
+  const label = [server, audio || 'Unknown language', quality].join(' · ');
   return {
-    name: 'Flixer',
-    title: height ? server + ' ' + height + 'p' : server,
+    name: label,
+    title: label,
     url: url,
     quality: height ? height + 'p' : 'Auto',
     headers: headers || HEADER_SETS[0]
   };
 }
 
+// Reads the best resolution and the audio track names from a playlist.
+function playlistInfo(text, language) {
+  const heights = (text.match(/RESOLUTION=\d+x\d+/g) || []).map(x => Number(x.split('x')[1]));
+  const tracks = text.split('\n')
+    .filter(line => line.includes('TYPE=AUDIO'))
+    .map(line => (line.match(/NAME="([^"]+)"/) || [])[1])
+    .filter(Boolean);
+  return {
+    height: heights.length ? Math.max.apply(null, heights) : 0,
+    audio: Array.from(new Set(tracks)).join('/') || language
+  };
+}
+
 // Notes about what went wrong, shown as a DEBUG entry when nothing is found.
-async function serverLinks(server, encrypted, notes) {
+async function serverLinks(server, encrypted, language, notes) {
   try {
     const url = await decrypt(encrypted);
     if (!url) { notes.push(server + ': empty'); return []; }
-    if (isFile(url)) return [link(server, url)];
+    if (isFile(url)) return [link(server, url, 0, null, language)];
     for (const headers of HEADER_SETS) {
       const response = await fetch(url, { headers: headers });
       if (!response.ok) { notes.push(server + ': ' + response.status); continue; }
       const text = (await response.text()).trim();
       if (text.startsWith('[')) {
-        return JSON.parse(text).filter(x => x.url).map(x => link(server, x.url, x.resolution, headers));
+        return JSON.parse(text).filter(x => x.url).map(x => link(server, x.url, x.resolution, headers, language));
       }
-      if (text.startsWith('#EXTM3U')) return [link(server, url, 0, headers)];
+      if (text.startsWith('#EXTM3U')) {
+        const info = playlistInfo(text, language);
+        return [link(server, url, info.height, headers, info.audio)];
+      }
     }
     return [];
   } catch (e) {
@@ -104,7 +123,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
       const servers = JSON.parse(body);
       const lists = await Promise.all(Object.keys(servers)
         .filter(name => servers[name] && servers[name].url)
-        .map(name => serverLinks(name, servers[name].url, notes)));
+        .map(name => serverLinks(name, servers[name].url, servers[name].language, notes)));
       const found = [].concat(...lists);
       if (!found.length) notes.push(path + ' -> ' + body.slice(0, 160));
       return found.length ? found : debugEntry(notes);
